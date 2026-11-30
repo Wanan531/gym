@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>训练</title>
+<style>
+:root{--bg:#0e0f11;--ln:#24272c;--tx:#e8eaed;--mut:#7d838c;--g:#3ddc84;--r:#ff5c5c}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:520px;padding:16px 14px 40px;background:var(--bg);color:var(--tx);font:15px/1.5 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+section{padding:18px 0;border-bottom:1px solid var(--ln)}
+.mut{color:var(--mut);font-size:13px}
+.time{font-size:56px;font-weight:700;text-align:center;font-variant-numeric:tabular-nums;color:var(--g);line-height:1.1}
+.time.end{color:var(--r);font-size:36px}
+.row{display:flex;gap:8px;margin-top:10px}.row>*{flex:1}
+button{border:0;border-radius:10px;background:#23262b;color:var(--tx);font-size:15px;min-height:46px;padding:0 12px;cursor:pointer}
+button.p{background:var(--g);color:#06210f;font-weight:700}
+input{width:100%;background:#16181c;color:var(--tx);border:1px solid var(--ln);border-radius:10px;padding:0 12px;font-size:16px;min-height:46px}
+.tabs button{border-radius:20px;min-height:40px}.tabs button.on{background:var(--g);color:#06210f;font-weight:700}
+.ex{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--ln)}
+.ex.ok b{color:var(--g)}.ex button{flex:0 0 64px;min-height:40px}
+.li{display:flex;justify-content:space-between;align-items:center;padding:6px 0;font-size:14px}
+.li .x{flex:0 0 auto;background:none;color:var(--mut);min-height:32px}
+.pain{color:var(--r)}summary{cursor:pointer;padding:4px 0}
+</style>
+</head>
+<body>
+<!-- 计时 -->
+<section>
+  <div class="time" id="restT">00:00</div>
+  <div class="row"><button onclick="startRest(60)">60</button><button onclick="startRest(90)">90</button><button onclick="startRest(120)">120</button><button onclick="startRest(180)">180</button><button onclick="stopRest()">停</button></div>
+  <div class="row" style="align-items:center"><span class="mut" style="flex:2">训练时长 <b id="swT" style="color:var(--tx)">00:00</b></span><button id="swBtn" onclick="swToggle()">开始</button><button onclick="swReset()">重置</button></div>
+</section>
+
+<!-- 计划 -->
+<section>
+  <div class="row tabs" id="planTabs" style="margin:0 0 8px"></div>
+  <div id="planBody"></div>
+  <p class="mut">腰痛时立即停止该动作；持续疼痛请就医评估。</p>
+</section>
+
+<!-- 记录 -->
+<section>
+  <input id="ex" list="exList" placeholder="动作" oninput="showLast()"><datalist id="exList"></datalist>
+  <div class="mut" id="last" style="margin-top:6px"></div>
+  <div class="row"><input type="number" id="w" step="0.5" placeholder="kg" inputmode="decimal"><input type="number" id="reps" placeholder="次数" inputmode="numeric"><input type="number" id="rir" placeholder="RIR" inputmode="numeric"></div>
+  <div class="row" style="align-items:center"><label class="mut"><input type="checkbox" id="pain" style="width:auto;min-height:0" onchange="$('pn').style.display=this.checked?'block':'none'"> 疼痛</label></div>
+  <input id="pn" placeholder="疼痛部位/说明" style="display:none;margin-top:8px">
+  <div class="row"><button class="p" onclick="addSet()">保存这一组</button></div>
+  <input type="date" id="date" style="margin-top:10px;display:none">
+</section>
+
+<!-- 历史 -->
+<section style="border:0">
+  <details><summary class="mut">历史记录</summary><div id="hist"></div>
+  <div class="row"><button onclick="exportCSV()">导出 CSV</button><button onclick="clearAll()">清空</button></div></details>
+</section>
+
+<script>
+/* ===== 基础：数据存在 LocalStorage，刷新不丢 ===== */
+const KEY='simple_log_v1', $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const iso=d=>new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10);
+const today=()=>iso(new Date());
+const dayIdx=s=>(new Date(s+'T00:00:00').getDay()+6)%7;           // 周一=0…周日=6
+const addDays=(s,n)=>{const d=new Date(s+'T00:00:00');d.setDate(d.getDate()+n);return iso(d)};
+let logs=[]; try{logs=JSON.parse(localStorage.getItem(KEY)||'[]')}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(logs))}catch(e){alert('保存失败')}};
+$('date').value=today();
+
+/* ===== 训练计划（想改就改这里）[动作, 组数, 次数, 休息秒, 注意事项] 重量请按自己的来 ===== */
+const PLAN=[
+ {n:'周一 Upper A',ex:[['器械/哑铃卧推',4,'8-10',90,'肩胛稳定'],['高位下拉',4,'10-12',90,'不借力后仰'],['坐姿肩推（器械）',3,'10-12',90,'腰贴靠背'],['坐姿器械划船（胸托）',3,'10-12',90,'胸托支撑'],['哑铃侧平举',3,'12-15',60,'轻重量'],['绳索下压',3,'12-15',60,'肘固定'],['哑铃弯举',3,'10-12',60,'不摆腰']]},
+ {n:'周二 下肢（护腰）',ex:[['腿举（限制幅度）',4,'10-12',120,'下背贴垫，不卷腰'],['腿屈伸',3,'12-15',90,'顶端停1秒'],['坐姿腿弯举',3,'12-15',90,'控制离心'],['臀桥（自重/轻）',3,'12-15',60,'腰酸即停'],['站姿提踵',4,'12-15',60,'全幅度'],['鸟狗式',3,'8-10/侧',45,'脊柱中立']]},
+ {n:'周三 轻有氧/恢复',ex:[['快走或椭圆机',1,'20-30分钟',0,'低强度'],['拉伸',1,'10分钟',0,'不拉到疼']]},
+ {n:'周四 Upper B',ex:[['辅助引体/高位下拉',4,'8-10',90,'肩胛下沉'],['上斜哑铃卧推',4,'8-12',90,'角度别太大'],['胸托T杠划船/器械划船',3,'10-12',90,'必须有胸托'],['绳索面拉',3,'15',60,'轻重量'],['器械侧平举',3,'12-15',60,'控制节奏'],['锤式弯举',3,'10-12',60,'肘贴身'],['绳索过头臂屈伸',3,'12',60,'核心收紧']]},
+ {n:'周五 主动恢复/休息',ex:[['散步',1,'20-30分钟',0,'累就休息'],['泡沫轴/拉伸',1,'10分钟',0,'避开痛点']]},
+ {n:'周六 全身器械',ex:[['器械推胸',3,'10-12',90,'稳定器械优先'],['坐姿划船（胸托）',3,'10-12',90,'不借力'],['腿举（限制幅度）',3,'12',90,'不诱发腰痛'],['器械肩推',3,'10-12',90,'腰贴靠背'],['坐姿腿弯举',3,'12',60,'控制离心'],['平板支撑',3,'30-45秒',45,'腰不塌']]},
+ {n:'周日 休息',ex:[]}
+];
+let planDay=dayIdx(today());
+const planDate=()=>addDays(today(),planDay-dayIdx(today()));       // 所选星期几在本周的日期
+
+function renderPlan(){
+  $('planTabs').innerHTML=PLAN.map((p,i)=>`<button class="${i===planDay?'on':''}" onclick="planDay=${i};renderPlan()">${'一二三四五六日'[i]}</button>`).join('');
+  const d=PLAN[planDay],date=planDate();
+  $('planBody').innerHTML=`<div class="mut" style="margin:10px 0 4px">${d.n}</div>`+(d.ex.length?d.ex.map((e,i)=>{
+    const n=logs.filter(l=>l.date===date&&l.ex===e[0]).length;
+    return `<div class="ex ${n>=e[1]?'ok':''}"><div><b>${e[0]}</b><div class="mut">${e[1]}×${e[2]} · ${e[3]?'休'+e[3]+'秒 · ':''}${e[4]} · 已做 ${n}/${e[1]}</div></div><button class="p" onclick="pick(${i})">记录</button></div>`;
+  }).join(''):'<p class="mut">休息日 😴</p>');
+}
+function pick(i){                                                   // 把动作填进记录表单
+  const e=PLAN[planDay].ex[i];
+  $('ex').value=e[0]; $('date').value=planDate(); if(e[3]) restSec.value=e[3];
+  showLast(); $('ex').scrollIntoView({behavior:'smooth',block:'center'}); $('w').focus();
+}
+
+/* ===== 记录 ===== */
+const restSec={value:90};   // 当前休息秒数：点计划里的动作会自动换成该动作的休息时间
+function showLast(){
+  const n=$('ex').value.trim(),p=logs.filter(l=>l.ex===n).sort((a,b)=>b.t-a.t)[0];
+  $('last').textContent=n&&p?`上次 ${p.date}：${p.w}kg × ${p.reps}，RIR ${p.rir??'-'}`:'';
+}
+function addSet(){
+  const ex=$('ex').value.trim();
+  if(!ex) return alert('请填写动作');
+  if(!$('w').value&&!$('reps').value) return alert('请填写重量或次数');
+  const pain=$('pain').checked;
+  logs.push({id:Date.now().toString(36),t:Date.now(),date:$('date').value||today(),ex,w:+$('w').value||0,reps:+$('reps').value||0,rir:$('rir').value===''?null:+$('rir').value,pain,pn:$('pn').value});
+  save(); $('reps').value=''; $('pain').checked=false; $('pn').value=''; $('pn').style.display='none';
+  render(); showLast();
+  if(!swRunning&&swElapsed===0) swToggle();                         // 第一组保存时自动开始总计时
+  if(pain) alert('已记录疼痛：请停止该动作，持续疼痛请就医评估。'); else startRest(restSec.value);
+}
+function del(id){if(confirm('删除这一组？')){logs=logs.filter(l=>l.id!==id);save();render();showLast()}}
+function render(){
+  renderPlan();
+  $('exList').innerHTML=[...new Set(logs.map(l=>l.ex))].map(n=>`<option value="${esc(n)}">`).join('');
+  const by={}; [...logs].sort((a,b)=>b.t-a.t).slice(0,200).forEach(l=>(by[l.date]||=[]).push(l));
+  const ds=Object.keys(by).sort().reverse();
+  $('hist').innerHTML=ds.length?ds.map(d=>`<div class="mut" style="margin-top:10px">${d}</div>`+by[d].map(l=>`<div class="li"><span>${esc(l.ex)} ${l.w}kg×${l.reps} <span class="mut">RIR ${l.rir??'-'}</span>${l.pain?` <span class="pain">⚠ ${esc(l.pn||'疼痛')}</span>`:''}</span><button class="x" onclick="del('${l.id}')">✕</button></div>`).join('')).join(''):'<p class="mut">暂无记录</p>';
+}
+function exportCSV(){
+  const q=x=>'"'+String(x??'').replace(/"/g,'""')+'"';
+  const rows=[['日期','动作','重量kg','次数','RIR','疼痛','说明'],...logs.map(l=>[l.date,l.ex,l.w,l.reps,l.rir,l.pain?'是':'否',l.pn])];
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(q).join(',')).join('\n')],{type:'text/csv'}));
+  a.download='training_'+today()+'.csv'; document.body.appendChild(a); a.click(); a.remove();
+}
+function clearAll(){
+  if(!confirm('清空所有记录？')||!confirm('再次确认：清空后无法恢复。')) return;
+  logs=[]; save(); render(); showLast();
+}
+
+/* ===== 计时（用时间戳，切后台也准）===== */
+const mmss=s=>String(Math.floor(s/60)).padStart(2,'0')+':'+String(Math.floor(s%60)).padStart(2,'0');
+function beep(){
+  try{const ac=new(window.AudioContext||window.webkitAudioContext)();[0,.3,.6].forEach(t=>{const o=ac.createOscillator();o.frequency.value=880;o.connect(ac.destination);o.start(ac.currentTime+t);o.stop(ac.currentTime+t+.18)})}catch(e){}
+  if(navigator.vibrate) navigator.vibrate([300,150,300]);
+}
+let restEnd=0,restTimer=null;
+function startRest(sec){
+  if(!sec) return; restSec.value=sec;
+  restEnd=Date.now()+sec*1000; clearInterval(restTimer); $('restT').className='time'; restTimer=setInterval(tickRest,250); tickRest();
+}
+function tickRest(){
+  const left=Math.ceil((restEnd-Date.now())/1000);
+  if(left<=0){clearInterval(restTimer);$('restT').textContent='休息结束';$('restT').className='time end';beep();return}
+  $('restT').textContent=mmss(left);
+}
+function stopRest(){clearInterval(restTimer);$('restT').textContent='00:00';$('restT').className='time'}
+let swRunning=false,swStart=0,swElapsed=0,swTimer=null;
+function swToggle(){
+  if(swRunning){swElapsed+=Date.now()-swStart;clearInterval(swTimer);swRunning=false;$('swBtn').textContent='继续'}
+  else{swStart=Date.now();swTimer=setInterval(swTick,500);swRunning=true;$('swBtn').textContent='暂停'}
+}
+function swTick(){$('swT').textContent=mmss((swElapsed+(swRunning?Date.now()-swStart:0))/1000)}
+function swReset(){clearInterval(swTimer);swRunning=false;swElapsed=0;$('swBtn').textContent='开始';$('swT').textContent='00:00'}
+
+render();
+</script>
+</body>
+</html>
